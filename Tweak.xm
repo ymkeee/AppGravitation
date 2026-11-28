@@ -159,6 +159,7 @@ static CGFloat _pfGravityStrength = 3.0;
 @property (nonatomic, assign) BOOL agv_gravityActive;
 @property (nonatomic, assign) NSTimeInterval agv_lastShakeTime;
 
+- (void)agv_handleShake;
 - (void)agv_toggleGravity;
 @end
 
@@ -190,7 +191,7 @@ static BOOL agv_isVisibleLeafView(UIView *view) {
         CGColorGetAlpha(view.backgroundColor.CGColor) > 0.05) {
         return YES;
     }
-    if (view.layer.contents != nil || view.layer.sublayers.count > 0 || view.layer.borderWidth > 0.0) {
+    if (view.layer.contents != nil || view.layer.borderWidth > 0.0) {
         return YES;
     }
     return NO;
@@ -210,10 +211,16 @@ static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<U
 
     CGFloat windowArea = window.bounds.size.width * window.bounds.size.height;
     CGFloat viewArea = frameInWindow.size.width * frameInWindow.size.height;
-    BOOL isTooLarge = (windowArea > 0.0 && viewArea > windowArea * 0.55);
+    BOOL isTooLarge = (windowArea > 0.0 && viewArea > windowArea * 0.80) ||
+                      (frameInWindow.size.width > window.bounds.size.width * 0.92 &&
+                       frameInWindow.size.height > window.bounds.size.height * 0.45);
 
     if (view != window && !isTooLarge) {
         if (agv_isAtomicView(view)) {
+            [results addObject:view];
+            return;
+        }
+        if (view.layer.contents != nil) {
             [results addObject:view];
             return;
         }
@@ -248,28 +255,40 @@ static UIView *agv_createSnapshot(UIView *view) {
 %property (nonatomic, assign) BOOL agv_gravityActive;
 %property (nonatomic, assign) NSTimeInterval agv_lastShakeTime;
 
+- (void)sendEvent:(UIEvent *)event {
+    if (_pfTweakEnabled && event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake) {
+        [self agv_handleShake];
+    }
+    %orig;
+}
+
 - (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
     %orig;
 
     if (!_pfTweakEnabled) return;
 
     if (motion == UIEventSubtypeMotionShake || event.subtype == UIEventSubtypeMotionShake) {
-        UIWindow *targetWindow = self;
-        if (targetWindow.windowLevel != UIWindowLevelNormal && targetWindow.windowScene) {
-            for (UIWindow *w in targetWindow.windowScene.windows) {
-                if (w.windowLevel == UIWindowLevelNormal && !w.hidden && w.alpha > 0.0) {
-                    targetWindow = w;
-                    break;
-                }
+        [self agv_handleShake];
+    }
+}
+
+%new
+- (void)agv_handleShake {
+    UIWindow *targetWindow = self;
+    if (targetWindow.windowLevel != UIWindowLevelNormal && targetWindow.windowScene) {
+        for (UIWindow *w in targetWindow.windowScene.windows) {
+            if (w.windowLevel == UIWindowLevelNormal && !w.hidden && w.alpha > 0.0) {
+                targetWindow = w;
+                break;
             }
         }
-
-        NSTimeInterval now = CACurrentMediaTime();
-        if (now - targetWindow.agv_lastShakeTime < 0.7) return;
-        targetWindow.agv_lastShakeTime = now;
-
-        [targetWindow agv_toggleGravity];
     }
+
+    NSTimeInterval now = CACurrentMediaTime();
+    if (now - targetWindow.agv_lastShakeTime < 0.7) return;
+    targetWindow.agv_lastShakeTime = now;
+
+    [targetWindow agv_toggleGravity];
 }
 
 %new
