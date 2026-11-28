@@ -21,9 +21,13 @@ jobs:
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
           echo "$HOME/theos/bin" >> "$GITHUB_PATH"
 
-      - name: Download iOS SDKs
+      - name: Ensure iOS SDKs
         run: |
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
+          if [ -z "$(ls -d "$HOME/theos/sdks/"*.sdk 2>/dev/null)" ]; then
+            rm -rf "$HOME/theos/sdks"
+            git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
+          fi
+          ls -la "$HOME/theos/sdks"
 
       - name: Build Roothide package
         run: |
