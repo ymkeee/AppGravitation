@@ -29,6 +29,10 @@ jobs:
           fi
           ls -la "$HOME/theos/sdks"
 
+      - name: Install build dependencies
+        run: |
+          brew install ldid dpkg
+
       - name: Build Roothide package
         run: |
           make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
