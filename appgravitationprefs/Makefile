@@ -7,8 +7,8 @@ BUNDLE_NAME = AppGravitationPrefs
 
 AppGravitationPrefs_FILES = AGVRootListController.m
 AppGravitationPrefs_FRAMEWORKS = Foundation UIKit CoreMotion
-AppGravitationPrefs_PRIVATE_FRAMEWORKS = Preferences
 AppGravitationPrefs_INSTALL_PATH = /Library/PreferenceBundles
 AppGravitationPrefs_CFLAGS = -fobjc-arc
+AppGravitationPrefs_LDFLAGS = -Wl,-undefined,dynamic_lookup
 
 include $(THEOS_MAKE_PATH)/bundle.mk
