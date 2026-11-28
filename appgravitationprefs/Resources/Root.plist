@@ -50,11 +50,11 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>3.0</real>
+			<real>0.85</real>
 			<key>min</key>
-			<real>1.0</real>
+			<real>0.2</real>
 			<key>max</key>
-			<real>6.0</real>
+			<real>3.0</real>
 			<key>showValue</key>
 			<true/>
 			<key>defaults</key>

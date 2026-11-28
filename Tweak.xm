@@ -6,7 +6,7 @@
 // Preferences
 static BOOL _pfTweakEnabled = YES;
 static BOOL _pfFingerGravityEnabled = YES;
-static CGFloat _pfGravityStrength = 3.0;
+static CGFloat _pfGravityStrength = 0.85;
 
 #define kPrefsIdentifier CFSTR("com.appgravitation.prefs")
 #define kPrefsNotification CFSTR("com.appgravitation.prefs/ReloadPrefs")
@@ -48,14 +48,21 @@ static CGFloat _pfGravityStrength = 3.0;
 
     self.animator = [[UIDynamicAnimator alloc] initWithReferenceView:self];
 
+    UIDynamicItemBehavior *itemBehavior = [[UIDynamicItemBehavior alloc] initWithItems:items];
+    itemBehavior.elasticity = 0.25;
+    itemBehavior.friction = 0.4;
+    itemBehavior.resistance = 0.9;
+    itemBehavior.angularResistance = 1.6;
+
     self.gravityBehavior = [[UIGravityBehavior alloc] initWithItems:items];
-    self.gravityBehavior.gravityDirection = CGVectorMake(0.0, 1.0);
+    self.gravityBehavior.gravityDirection = CGVectorMake(0.0, 0.6);
 
     self.collisionBehavior = [[UICollisionBehavior alloc] initWithItems:items];
     self.collisionBehavior.translatesReferenceBoundsIntoBoundary = YES;
     self.collisionBehavior.collisionMode = UICollisionBehaviorModeEverything;
     self.collisionBehavior.collisionDelegate = self;
 
+    [self.animator addBehavior:itemBehavior];
     [self.animator addBehavior:self.collisionBehavior];
     [self.animator addBehavior:self.gravityBehavior];
 
@@ -85,10 +92,10 @@ static CGFloat _pfGravityStrength = 3.0;
 
     NSArray<AGVItemRecord *> *recordsCopy = [self.records copy];
 
-    [UIView animateWithDuration:0.75
+    [UIView animateWithDuration:1.2
                           delay:0.0
-         usingSpringWithDamping:0.78
-          initialSpringVelocity:3.5
+         usingSpringWithDamping:0.85
+          initialSpringVelocity:1.0
                         options:UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
         for (AGVItemRecord *rec in recordsCopy) {
@@ -163,9 +170,21 @@ static CGFloat _pfGravityStrength = 3.0;
 - (void)agv_toggleGravity;
 @end
 
+static BOOL agv_hasVisibleBackground(UIView *view) {
+    return (view.backgroundColor &&
+            ![view.backgroundColor isEqual:[UIColor clearColor]] &&
+            CGColorGetAlpha(view.backgroundColor.CGColor) > 0.05);
+}
+
 static BOOL agv_isAtomicView(UIView *view) {
-    if ([view isKindOfClass:[UIControl class]] ||
-        [view isKindOfClass:[UILabel class]] ||
+    if ([view isKindOfClass:[UIControl class]]) {
+        if (view.subviews.count == 0 && view.layer.contents == nil && !agv_hasVisibleBackground(view)) {
+            return NO;
+        }
+        return YES;
+    }
+
+    if ([view isKindOfClass:[UILabel class]] ||
         [view isKindOfClass:[UIImageView class]] ||
         [view isKindOfClass:[UITextView class]] ||
         [view isKindOfClass:[UIProgressView class]] ||
@@ -186,18 +205,25 @@ static BOOL agv_isAtomicView(UIView *view) {
 
 static BOOL agv_isVisibleLeafView(UIView *view) {
     if (view.subviews.count > 0) return NO;
-    if (view.backgroundColor &&
-        ![view.backgroundColor isEqual:[UIColor clearColor]] &&
-        CGColorGetAlpha(view.backgroundColor.CGColor) > 0.05) {
-        return YES;
-    }
-    if (view.layer.contents != nil || view.layer.borderWidth > 0.0) {
-        return YES;
+    if (agv_hasVisibleBackground(view)) return YES;
+    if (view.layer.contents != nil || view.layer.borderWidth > 0.0) return YES;
+    return NO;
+}
+
+static BOOL agv_isDuplicateRect(CGRect rect, NSMutableArray<NSValue *> *seenRects) {
+    for (NSValue *val in seenRects) {
+        CGRect r = [val CGRectValue];
+        if (fabs(r.origin.x - rect.origin.x) < 4.0 &&
+            fabs(r.origin.y - rect.origin.y) < 4.0 &&
+            fabs(r.size.width - rect.size.width) < 8.0 &&
+            fabs(r.size.height - rect.size.height) < 8.0) {
+            return YES;
+        }
     }
     return NO;
 }
 
-static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<UIView *> *results, NSUInteger maxCount) {
+static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<UIView *> *results, NSMutableArray<NSValue *> *seenRects, NSUInteger maxCount) {
     if (!view || results.count >= maxCount) return;
     if ([view isKindOfClass:[AGVOverlayView class]]) return;
     if (view.hidden || view.alpha < 0.05) return;
@@ -211,28 +237,23 @@ static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<U
 
     CGFloat windowArea = window.bounds.size.width * window.bounds.size.height;
     CGFloat viewArea = frameInWindow.size.width * frameInWindow.size.height;
-    BOOL isTooLarge = (windowArea > 0.0 && viewArea > windowArea * 0.80) ||
-                      (frameInWindow.size.width > window.bounds.size.width * 0.92 &&
-                       frameInWindow.size.height > window.bounds.size.height * 0.45);
+    BOOL isTooLarge = (windowArea > 0.0 && viewArea > windowArea * 0.42) ||
+                      (frameInWindow.size.width > window.bounds.size.width * 0.88 &&
+                       frameInWindow.size.height > window.bounds.size.height * 0.35);
 
     if (view != window && !isTooLarge) {
-        if (agv_isAtomicView(view)) {
-            [results addObject:view];
-            return;
-        }
-        if (view.layer.contents != nil) {
-            [results addObject:view];
-            return;
-        }
-        if (agv_isVisibleLeafView(view)) {
-            [results addObject:view];
+        if (agv_isAtomicView(view) || view.layer.contents != nil || agv_isVisibleLeafView(view)) {
+            if (!agv_isDuplicateRect(frameInWindow, seenRects)) {
+                [seenRects addObject:[NSValue valueWithCGRect:frameInWindow]];
+                [results addObject:view];
+            }
             return;
         }
     }
 
     NSArray<UIView *> *subviews = [view.subviews copy];
     for (UIView *subview in subviews) {
-        agv_collectElements(subview, window, results, maxCount);
+        agv_collectElements(subview, window, results, seenRects, maxCount);
         if (results.count >= maxCount) break;
     }
 }
@@ -295,7 +316,8 @@ static UIView *agv_createSnapshot(UIView *view) {
 - (void)agv_toggleGravity {
     if (!self.agv_gravityActive) {
         NSMutableArray<UIView *> *elements = [NSMutableArray array];
-        agv_collectElements(self, self, elements, 100);
+        NSMutableArray<NSValue *> *seenRects = [NSMutableArray array];
+        agv_collectElements(self, self, elements, seenRects, 100);
         if (elements.count == 0) return;
 
         NSMutableArray<AGVItemRecord *> *records = [NSMutableArray arrayWithCapacity:elements.count];
@@ -348,8 +370,8 @@ static void agv_reloadPrefs(void) {
     if (prefs) {
         _pfTweakEnabled = prefs[@"tweakEnabled"] ? [prefs[@"tweakEnabled"] boolValue] : YES;
         _pfFingerGravityEnabled = prefs[@"fingerGravity"] ? [prefs[@"fingerGravity"] boolValue] : YES;
-        _pfGravityStrength = prefs[@"gravityStrength"] ? [prefs[@"gravityStrength"] doubleValue] : 3.0;
-        if (_pfGravityStrength < 0.5) _pfGravityStrength = 3.0;
+        _pfGravityStrength = prefs[@"gravityStrength"] ? [prefs[@"gravityStrength"] doubleValue] : 0.85;
+        if (_pfGravityStrength < 0.2) _pfGravityStrength = 0.85;
     }
 }
 
