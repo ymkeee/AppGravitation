@@ -12,31 +12,154 @@ static CGFloat _pfGravityStrength = 3.0;
 #define kPrefsNotification CFSTR("com.appgravitation.prefs/ReloadPrefs")
 #define kPrefsPath @"/var/mobile/Library/Preferences/com.appgravitation.prefs.plist"
 
-@interface AGVViewState : NSObject
-@property (nonatomic, weak) UIView *view;
+@interface AGVItemRecord : NSObject
+@property (nonatomic, weak) UIView *originalView;
+@property (nonatomic, strong) UIView *snapshotView;
 @property (nonatomic, assign) CGPoint originalCenter;
-@property (nonatomic, assign) CGAffineTransform originalTransform;
-@property (nonatomic, assign) BOOL originalClipsToBounds;
 @end
 
-@implementation AGVViewState
+@implementation AGVItemRecord
 @end
 
-@interface UIWindow (AppGravitation) <UICollisionBehaviorDelegate>
-@property (nonatomic, strong) CMMotionManager *agv_motionManager;
-@property (nonatomic, strong) UIDynamicAnimator *agv_animator;
-@property (nonatomic, strong) UIGravityBehavior *agv_gravityBehavior;
-@property (nonatomic, strong) UICollisionBehavior *agv_collisionBehavior;
-@property (nonatomic, strong) UIFieldBehavior *agv_fingerGravityBehavior;
-@property (nonatomic, strong) NSMutableArray<AGVViewState *> *agv_savedViewStates;
-@property (nonatomic, strong) NSMutableArray<AGVViewState *> *agv_savedAncestorStates;
-@property (nonatomic, strong) NSMutableArray<UIScrollView *> *agv_savedScrollViews;
+@interface AGVOverlayView : UIView <UICollisionBehaviorDelegate>
+@property (nonatomic, strong) UIDynamicAnimator *animator;
+@property (nonatomic, strong) UIGravityBehavior *gravityBehavior;
+@property (nonatomic, strong) UICollisionBehavior *collisionBehavior;
+@property (nonatomic, strong) UIFieldBehavior *fingerGravityBehavior;
+@property (nonatomic, strong) CMMotionManager *motionManager;
+@property (nonatomic, strong) NSMutableArray<AGVItemRecord *> *records;
+@property (nonatomic, assign) BOOL fingerGravityEnabled;
+@property (nonatomic, assign) CGFloat gravityStrength;
+@end
+
+@implementation AGVOverlayView
+
+- (void)startWithRecords:(NSArray<AGVItemRecord *> *)records {
+    self.records = [records mutableCopy];
+    self.backgroundColor = [UIColor clearColor];
+    self.userInteractionEnabled = self.fingerGravityEnabled;
+
+    NSMutableArray<UIView *> *items = [NSMutableArray arrayWithCapacity:records.count];
+    for (AGVItemRecord *rec in records) {
+        [self addSubview:rec.snapshotView];
+        [items addObject:rec.snapshotView];
+        rec.originalView.hidden = YES;
+    }
+
+    self.animator = [[UIDynamicAnimator alloc] initWithReferenceView:self];
+
+    self.gravityBehavior = [[UIGravityBehavior alloc] initWithItems:items];
+    self.gravityBehavior.gravityDirection = CGVectorMake(0.0, 1.0);
+
+    self.collisionBehavior = [[UICollisionBehavior alloc] initWithItems:items];
+    self.collisionBehavior.translatesReferenceBoundsIntoBoundary = YES;
+    self.collisionBehavior.collisionMode = UICollisionBehaviorModeEverything;
+    self.collisionBehavior.collisionDelegate = self;
+
+    [self.animator addBehavior:self.collisionBehavior];
+    [self.animator addBehavior:self.gravityBehavior];
+
+    __weak AGVOverlayView *weakSelf = self;
+    self.motionManager = [[CMMotionManager alloc] init];
+    if (self.motionManager.deviceMotionAvailable) {
+        self.motionManager.deviceMotionUpdateInterval = 1.0 / 60.0;
+        [self.motionManager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
+                                                withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
+            if (error || !motion) return;
+            CGFloat s = weakSelf.gravityStrength;
+            weakSelf.gravityBehavior.gravityDirection = CGVectorMake(motion.gravity.x * s, -motion.gravity.y * s);
+        }];
+    }
+}
+
+- (void)stopAndRestoreWithCompletion:(void (^)(void))completion {
+    [self.motionManager stopDeviceMotionUpdates];
+    self.motionManager = nil;
+
+    [self.animator removeAllBehaviors];
+    self.animator = nil;
+    self.gravityBehavior = nil;
+    self.collisionBehavior = nil;
+    self.fingerGravityBehavior = nil;
+    self.userInteractionEnabled = NO;
+
+    NSArray<AGVItemRecord *> *recordsCopy = [self.records copy];
+
+    [UIView animateWithDuration:0.75
+                          delay:0.0
+         usingSpringWithDamping:0.78
+          initialSpringVelocity:3.5
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        for (AGVItemRecord *rec in recordsCopy) {
+            rec.snapshotView.transform = CGAffineTransformIdentity;
+            rec.snapshotView.center = rec.originalCenter;
+        }
+    } completion:^(BOOL finished) {
+        for (AGVItemRecord *rec in recordsCopy) {
+            if (rec.originalView) {
+                rec.originalView.hidden = NO;
+            }
+            [rec.snapshotView removeFromSuperview];
+        }
+        [self removeFromSuperview];
+        if (completion) completion();
+    }];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!self.fingerGravityEnabled) return;
+    UITouch *touch = [touches anyObject];
+    if (!touch) return;
+
+    CGPoint point = [touch locationInView:self];
+    if (!self.fingerGravityBehavior) {
+        self.fingerGravityBehavior = [UIFieldBehavior radialGravityFieldWithPosition:point];
+        for (AGVItemRecord *rec in self.records) {
+            [self.fingerGravityBehavior addItem:rec.snapshotView];
+        }
+        self.fingerGravityBehavior.strength = 50.0;
+        self.fingerGravityBehavior.minimumRadius = 100.0;
+        self.fingerGravityBehavior.region = [UIRegion infiniteRegion];
+        [self.animator addBehavior:self.fingerGravityBehavior];
+    } else {
+        self.fingerGravityBehavior.position = point;
+    }
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!self.fingerGravityEnabled || !self.fingerGravityBehavior) return;
+    UITouch *touch = [touches anyObject];
+    if (!touch) return;
+
+    CGPoint point = [touch locationInView:self];
+    CGFloat force = (touch.force > 0.0) ? touch.force : 2.0;
+    self.fingerGravityBehavior.strength = 50.0 * force;
+    self.fingerGravityBehavior.position = point;
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.fingerGravityBehavior) {
+        [self.animator removeBehavior:self.fingerGravityBehavior];
+        self.fingerGravityBehavior = nil;
+    }
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.fingerGravityBehavior) {
+        [self.animator removeBehavior:self.fingerGravityBehavior];
+        self.fingerGravityBehavior = nil;
+    }
+}
+
+@end
+
+@interface UIWindow (AppGravitation)
+@property (nonatomic, strong) AGVOverlayView *agv_overlayView;
 @property (nonatomic, assign) BOOL agv_gravityActive;
 @property (nonatomic, assign) NSTimeInterval agv_lastShakeTime;
 
 - (void)agv_toggleGravity;
-- (void)agv_startGravity;
-- (void)agv_stopGravity;
 @end
 
 static BOOL agv_isAtomicView(UIView *view) {
@@ -67,7 +190,7 @@ static BOOL agv_isVisibleLeafView(UIView *view) {
         CGColorGetAlpha(view.backgroundColor.CGColor) > 0.05) {
         return YES;
     }
-    if (view.layer.contents != nil || view.layer.borderWidth > 0.0) {
+    if (view.layer.contents != nil || view.layer.sublayers.count > 0 || view.layer.borderWidth > 0.0) {
         return YES;
     }
     return NO;
@@ -75,22 +198,26 @@ static BOOL agv_isVisibleLeafView(UIView *view) {
 
 static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<UIView *> *results, NSUInteger maxCount) {
     if (!view || results.count >= maxCount) return;
+    if ([view isKindOfClass:[AGVOverlayView class]]) return;
     if (view.hidden || view.alpha < 0.05) return;
-    if (view.bounds.size.width < 2.0 || view.bounds.size.height < 2.0) return;
+    if (view.bounds.size.width < 4.0 || view.bounds.size.height < 4.0) return;
+
+    NSString *cls = NSStringFromClass([view class]);
+    if ([cls containsString:@"ScrollIndicator"]) return;
 
     CGRect frameInWindow = [view convertRect:view.bounds toView:window];
     if (!CGRectIntersectsRect(frameInWindow, window.bounds)) return;
 
     CGFloat windowArea = window.bounds.size.width * window.bounds.size.height;
     CGFloat viewArea = frameInWindow.size.width * frameInWindow.size.height;
-    BOOL isTooLarge = (windowArea > 0 && viewArea > windowArea * 0.75);
+    BOOL isTooLarge = (windowArea > 0.0 && viewArea > windowArea * 0.55);
 
     if (view != window && !isTooLarge) {
         if (agv_isAtomicView(view)) {
             [results addObject:view];
             return;
         }
-        if (agv_isVisibleLeafView(view) && view.bounds.size.width >= 4.0 && view.bounds.size.height >= 4.0) {
+        if (agv_isVisibleLeafView(view)) {
             [results addObject:view];
             return;
         }
@@ -103,16 +230,21 @@ static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<U
     }
 }
 
+static UIView *agv_createSnapshot(UIView *view) {
+    UIView *snap = [view snapshotViewAfterScreenUpdates:NO];
+    if (!snap) {
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds];
+        UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull ctx) {
+            [view.layer renderInContext:ctx.CGContext];
+        }];
+        snap = [[UIImageView alloc] initWithImage:img];
+    }
+    return snap;
+}
+
 %hook UIWindow
 
-%property (nonatomic, strong) CMMotionManager *agv_motionManager;
-%property (nonatomic, strong) UIDynamicAnimator *agv_animator;
-%property (nonatomic, strong) UIGravityBehavior *agv_gravityBehavior;
-%property (nonatomic, strong) UICollisionBehavior *agv_collisionBehavior;
-%property (nonatomic, strong) UIFieldBehavior *agv_fingerGravityBehavior;
-%property (nonatomic, strong) NSMutableArray *agv_savedViewStates;
-%property (nonatomic, strong) NSMutableArray *agv_savedAncestorStates;
-%property (nonatomic, strong) NSMutableArray *agv_savedScrollViews;
+%property (nonatomic, strong) AGVOverlayView *agv_overlayView;
 %property (nonatomic, assign) BOOL agv_gravityActive;
 %property (nonatomic, assign) NSTimeInterval agv_lastShakeTime;
 
@@ -133,180 +265,52 @@ static void agv_collectElements(UIView *view, UIWindow *window, NSMutableArray<U
         }
 
         NSTimeInterval now = CACurrentMediaTime();
-        if (now - targetWindow.agv_lastShakeTime < 0.6) return;
+        if (now - targetWindow.agv_lastShakeTime < 0.7) return;
         targetWindow.agv_lastShakeTime = now;
 
         [targetWindow agv_toggleGravity];
     }
 }
 
-- (void)sendEvent:(UIEvent *)event {
-    if (self.agv_gravityActive && _pfFingerGravityEnabled && event.type == UIEventTypeTouches) {
-        UITouch *touch = [[event allTouches] anyObject];
-        if (touch) {
-            CGPoint point = [touch locationInView:self];
-            if (touch.phase == UITouchPhaseBegan) {
-                if (!self.agv_fingerGravityBehavior) {
-                    self.agv_fingerGravityBehavior = [UIFieldBehavior radialGravityFieldWithPosition:point];
-                    for (id<UIDynamicItem> item in self.agv_gravityBehavior.items) {
-                        [self.agv_fingerGravityBehavior addItem:item];
-                    }
-                    self.agv_fingerGravityBehavior.strength = 50.0;
-                    self.agv_fingerGravityBehavior.minimumRadius = 100.0;
-                    self.agv_fingerGravityBehavior.region = [UIRegion infiniteRegion];
-                    [self.agv_animator addBehavior:self.agv_fingerGravityBehavior];
-                } else {
-                    self.agv_fingerGravityBehavior.position = point;
-                }
-            } else if (touch.phase == UITouchPhaseMoved) {
-                if (self.agv_fingerGravityBehavior) {
-                    CGFloat force = (touch.force > 0.0) ? touch.force : 2.0;
-                    self.agv_fingerGravityBehavior.strength = 50.0 * force;
-                    self.agv_fingerGravityBehavior.position = point;
-                }
-            } else if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
-                if (self.agv_fingerGravityBehavior) {
-                    [self.agv_animator removeBehavior:self.agv_fingerGravityBehavior];
-                    self.agv_fingerGravityBehavior = nil;
-                }
-            }
-        }
-        return;
-    }
-
-    %orig;
-}
-
 %new
 - (void)agv_toggleGravity {
     if (!self.agv_gravityActive) {
-        [self agv_startGravity];
+        NSMutableArray<UIView *> *elements = [NSMutableArray array];
+        agv_collectElements(self, self, elements, 100);
+        if (elements.count == 0) return;
+
+        NSMutableArray<AGVItemRecord *> *records = [NSMutableArray arrayWithCapacity:elements.count];
+        for (UIView *v in elements) {
+            CGRect frameInWindow = [v convertRect:v.bounds toView:self];
+            UIView *snap = agv_createSnapshot(v);
+            if (!snap) continue;
+
+            snap.frame = frameInWindow;
+
+            AGVItemRecord *rec = [[AGVItemRecord alloc] init];
+            rec.originalView = v;
+            rec.snapshotView = snap;
+            rec.originalCenter = snap.center;
+            [records addObject:rec];
+        }
+
+        if (records.count == 0) return;
+
+        self.agv_gravityActive = YES;
+        AGVOverlayView *overlay = [[AGVOverlayView alloc] initWithFrame:self.bounds];
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        overlay.fingerGravityEnabled = _pfFingerGravityEnabled;
+        overlay.gravityStrength = _pfGravityStrength;
+        [self addSubview:overlay];
+        self.agv_overlayView = overlay;
+
+        [overlay startWithRecords:records];
     } else {
-        [self agv_stopGravity];
+        self.agv_gravityActive = NO;
+        AGVOverlayView *overlay = self.agv_overlayView;
+        self.agv_overlayView = nil;
+        [overlay stopAndRestoreWithCompletion:nil];
     }
-}
-
-%new
-- (void)agv_startGravity {
-    if (self.agv_gravityActive) return;
-
-    NSMutableArray<UIView *> *elements = [NSMutableArray array];
-    agv_collectElements(self, self, elements, 120);
-    if (elements.count == 0) return;
-
-    self.agv_gravityActive = YES;
-    self.agv_savedViewStates = [NSMutableArray arrayWithCapacity:elements.count];
-    self.agv_savedAncestorStates = [NSMutableArray array];
-    self.agv_savedScrollViews = [NSMutableArray array];
-
-    NSMutableSet<NSValue *> *seenAncestors = [NSMutableSet set];
-
-    for (UIView *item in elements) {
-        AGVViewState *state = [[AGVViewState alloc] init];
-        state.view = item;
-        state.originalCenter = item.center;
-        state.originalTransform = item.transform;
-        state.originalClipsToBounds = item.clipsToBounds;
-        [self.agv_savedViewStates addObject:state];
-
-        UIView *ancestor = item.superview;
-        while (ancestor && ancestor != self) {
-            NSValue *ptr = [NSValue valueWithPointer:(__bridge const void *)ancestor];
-            if (![seenAncestors containsObject:ptr]) {
-                [seenAncestors addObject:ptr];
-
-                if (ancestor.clipsToBounds) {
-                    AGVViewState *ancState = [[AGVViewState alloc] init];
-                    ancState.view = ancestor;
-                    ancState.originalClipsToBounds = YES;
-                    [self.agv_savedAncestorStates addObject:ancState];
-                    ancestor.clipsToBounds = NO;
-                }
-
-                if ([ancestor isKindOfClass:[UIScrollView class]]) {
-                    UIScrollView *sv = (UIScrollView *)ancestor;
-                    if (sv.scrollEnabled) {
-                        [self.agv_savedScrollViews addObject:sv];
-                        sv.scrollEnabled = NO;
-                    }
-                }
-            }
-            ancestor = ancestor.superview;
-        }
-    }
-
-    self.agv_animator = [[UIDynamicAnimator alloc] initWithReferenceView:self];
-
-    self.agv_gravityBehavior = [[UIGravityBehavior alloc] initWithItems:elements];
-    self.agv_gravityBehavior.gravityDirection = CGVectorMake(0.0, 1.0);
-
-    self.agv_collisionBehavior = [[UICollisionBehavior alloc] initWithItems:elements];
-    self.agv_collisionBehavior.translatesReferenceBoundsIntoBoundary = YES;
-    self.agv_collisionBehavior.collisionMode = UICollisionBehaviorModeEverything;
-    self.agv_collisionBehavior.collisionDelegate = self;
-
-    [self.agv_animator addBehavior:self.agv_collisionBehavior];
-    [self.agv_animator addBehavior:self.agv_gravityBehavior];
-
-    __weak UIWindow *weakSelf = self;
-    self.agv_motionManager = [[CMMotionManager alloc] init];
-    if (self.agv_motionManager.deviceMotionAvailable) {
-        self.agv_motionManager.deviceMotionUpdateInterval = 1.0 / 60.0;
-        [self.agv_motionManager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
-                                                    withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
-            if (error || !motion) return;
-            CGFloat strength = _pfGravityStrength;
-            weakSelf.agv_gravityBehavior.gravityDirection = CGVectorMake(motion.gravity.x * strength, -motion.gravity.y * strength);
-        }];
-    }
-}
-
-%new
-- (void)agv_stopGravity {
-    if (!self.agv_gravityActive) return;
-    self.agv_gravityActive = NO;
-
-    [self.agv_motionManager stopDeviceMotionUpdates];
-    self.agv_motionManager = nil;
-
-    [self.agv_animator removeAllBehaviors];
-    self.agv_animator = nil;
-    self.agv_gravityBehavior = nil;
-    self.agv_collisionBehavior = nil;
-    self.agv_fingerGravityBehavior = nil;
-
-    NSArray<AGVViewState *> *viewStates = [self.agv_savedViewStates copy];
-    NSArray<AGVViewState *> *ancestorStates = [self.agv_savedAncestorStates copy];
-    NSArray<UIScrollView *> *scrollViews = [self.agv_savedScrollViews copy];
-
-    [self.agv_savedViewStates removeAllObjects];
-    [self.agv_savedAncestorStates removeAllObjects];
-    [self.agv_savedScrollViews removeAllObjects];
-
-    [UIView animateWithDuration:0.85
-                          delay:0.0
-         usingSpringWithDamping:0.75
-          initialSpringVelocity:4.0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-        for (AGVViewState *state in viewStates) {
-            UIView *v = state.view;
-            if (v && v.superview) {
-                v.transform = state.originalTransform;
-                v.center = state.originalCenter;
-            }
-        }
-    } completion:^(BOOL finished) {
-        for (AGVViewState *state in ancestorStates) {
-            UIView *anc = state.view;
-            if (anc) {
-                anc.clipsToBounds = state.originalClipsToBounds;
-            }
-        }
-        for (UIScrollView *sv in scrollViews) {
-            sv.scrollEnabled = YES;
-        }
-    }];
 }
 
 %end
