@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>General</string>
+			<key>footerText</key>
+			<string>Shake your device inside any app to drop all UI elements with gravity. Shake again to restore.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.appgravitation.prefs</string>
+			<key>key</key>
+			<string>tweakEnabled</string>
+			<key>label</key>
+			<string>Enabled</string>
+			<key>PostNotification</key>
+			<string>com.appgravitation.prefs/ReloadPrefs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.appgravitation.prefs</string>
+			<key>key</key>
+			<string>fingerGravity</string>
+			<key>label</key>
+			<string>Finger Gravity</string>
+			<key>PostNotification</key>
+			<string>com.appgravitation.prefs/ReloadPrefs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Gravity Strength</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>3.0</real>
+			<key>min</key>
+			<real>1.0</real>
+			<key>max</key>
+			<real>6.0</real>
+			<key>showValue</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.appgravitation.prefs</string>
+			<key>key</key>
+			<string>gravityStrength</string>
+			<key>PostNotification</key>
+			<string>com.appgravitation.prefs/ReloadPrefs</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>AppGravitation</string>
+</dict>
+</plist>

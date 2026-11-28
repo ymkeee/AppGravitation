@@ -1,0 +1,9 @@
+Package: com.appgravitation.tweak
+Name: AppGravitation
+Version: 1.0.0
+Architecture: iphoneos-arm64e
+Description: Shake your device in any app to make all UI elements fall with gravity!
+Maintainer: AppGravitation
+Author: AppGravitation (based on Gravitation by Kritanta)
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
